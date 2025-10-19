@@ -1,0 +1,337 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Тест: Сколько вы сидите в телефоне</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <main class="container">
+    <h1>Тест: Сколько вы сидите в телефоне?</h1>
+    <p class="lead">Ответьте честно — тест займёт ~3 минуты. После — получите персональные рекомендации.</p>
+
+    <section id="quiz">
+      <form id="quizForm">
+        <ol id="questionsList"></ol>
+
+        <div class="controls">
+          <button type="button" id="prevBtn" class="btn" disabled>Назад</button>
+          <button type="button" id="nextBtn" class="btn">Далее</button>
+          <button type="submit" id="submitBtn" class="btn primary" style="display:none">Узнать рекомендации</button>
+        </div>
+      </form>
+    </section>
+
+    <section id="result" style="display:none">
+      <h2>Результат</h2>
+      <p id="scoreText"></p>
+      <div id="recommendations"></div>
+      <button id="restartBtn" class="btn">Пройти ещё раз</button>
+    </section>
+
+    <footer>
+      <small>Сайт генерирует общие рекомендации и не заменяет советы специалиста.</small>
+    </footer>
+  </main>
+
+  <script src="script.js"></script>
+
+<!-- Progress & Result Bars - injected -->
+<style>
+/* Top percentage progress bar */
+#top-progress-container {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 8px;
+  background: rgba(0,0,0,0.06);
+  z-index: 9999;
+}
+#top-progress-bar {
+  height: 100%;
+  width: 0%;
+  transition: width 300ms ease;
+  background: linear-gradient(90deg, #6ee7b7, #f59e0b);
+}
+
+/* Final result bar */
+#final-result-wrap {
+  position: fixed;
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 80%;
+  max-width: 900px;
+  height: 40px;
+  border-radius: 6px;
+  display: none;
+  align-items: center;
+  padding: 6px 10px;
+  z-index: 10000;
+  box-shadow: 0 4px 16px rgba(0,0,0,0.12);
+  background: linear-gradient(90deg, #ccffdd 0%, #ffcccc 100%);
+  overflow: visible;
+}
+#final-result-bar {
+  position: absolute;
+  left: 6px;
+  right: 6px;
+  top: 6px;
+  bottom: 6px;
+  border-radius: 4px;
+  background: linear-gradient(90deg, #ccffdd 0%, #ffcccc 100%);
+  box-shadow: inset 0 0 0 1px rgba(0,0,0,0.05);
+}
+#final-arrow {
+  position: absolute;
+  top: -12px;
+  width: 0;
+  height: 0;
+  border-left: 8px solid transparent;
+  border-right: 8px solid transparent;
+  border-bottom: 12px solid #333;
+  transition: left 600ms cubic-bezier(.2,.9,.2,1);
+  z-index: 10001;
+}
+#final-score-text {
+  position: absolute;
+  right: 12px;
+  top: 6px;
+  font-weight: 600;
+  background: rgba(255,255,255,0.8);
+  padding: 2px 8px;
+  border-radius: 6px;
+  font-size: 13px;
+  z-index: 10002;
+}
+
+/* small responsive adjustments */
+@media (max-width:600px){
+  #final-result-wrap { width: 95%; height:34px; top:10px; }
+  #final-score-text { font-size:12px; right:8px; top:4px; }
+}
+</style>
+
+<div id="top-progress-container" aria-hidden="true"><div id="top-progress-bar"></div></div>
+
+<div id="final-result-wrap" aria-hidden="true">
+  <div id="final-result-bar"></div>
+  <div id="final-arrow" aria-hidden="true"></div>
+  <div id="final-score-text" aria-hidden="true"></div>
+</div>
+
+<script>
+(function(){
+  // Utility helpers
+  function findQuestionGroups(){
+    // Try several strategies to detect question groups
+    var groups = new Map();
+    // 1) fieldset elements
+    document.querySelectorAll('fieldset').forEach((fs,i)=>{
+      var name = fs.getAttribute('data-q-name') || ('fieldset-'+i);
+      groups.set(name, {el: fs, inputs: Array.from(fs.querySelectorAll('input[type=radio],input[type=checkbox])'))});
+    });
+    // 2) elements with class names commonly used
+    var selectors = ['.question','.quiz-question','.q','.question-item','li.question'];
+    selectors.forEach(sel=>{
+      document.querySelectorAll(sel).forEach((el,i)=>{
+        var name = el.getAttribute('data-q-name') || ('q-'+sel+'-'+i);
+        if(!groups.has(name)){
+          groups.set(name, {el: el, inputs: Array.from(el.querySelectorAll('input[type=radio],input[type=checkbox])'))});
+        }
+      });
+    });
+    // 3) fallback: group by input name attributes
+    var inputs = Array.from(document.querySelectorAll('input[type=radio],input[type=checkbox]'));
+    var byName = {};
+    inputs.forEach(function(inp){
+      var n = inp.name || ('__anon_'+(inp.dataset.q||inp.getAttribute('data-q')||Math.random()));
+      if(!byName[n]) byName[n]=[];
+      byName[n].push(inp);
+    });
+    Object.keys(byName).forEach(function(k,i){
+      if(byName[k].length>0 && !groups.has(k)){
+        groups.set(k, {el: null, inputs: byName[k]});
+      }
+    });
+    return Array.from(groups.values());
+  }
+
+  function updateTopProgress(){
+    var groups = findQuestionGroups();
+    var total = groups.length || 1;
+    var answered = 0;
+    groups.forEach(g=>{
+      var any = g.inputs.some(function(inp){ return inp.checked; });
+      if(any) answered++;
+    });
+    var pct = Math.round((answered/total)*100);
+    var bar = document.getElementById('top-progress-bar');
+    if(bar) bar.style.width = pct + '%';
+  }
+
+  // Attach change listeners to inputs to update progress
+  function attachInputListeners(){
+    var all = document.querySelectorAll('input[type=radio],input[type=checkbox]');
+    all.forEach(function(inp){
+      inp.addEventListener('change', function(){ updateTopProgress(); });
+    });
+    // initial
+    updateTopProgress();
+  }
+
+  // Find finish/submit buttons by common texts (English/Russian)
+  function findFinishButtons(){
+    var texts = ['Finish','Submit','Check','Complete','Завершить','Отправить','Проверить','Завершить тест','Готово'];
+    var btns = [];
+    document.querySelectorAll('button,input[type=button],input[type=submit]').forEach(function(el){
+      var t = (el.innerText || el.value || '').trim();
+      if(t){
+        for(var i=0;i<texts.length;i++){
+          if(t.toLowerCase().indexOf(texts[i].toLowerCase())!==-1){
+            btns.push(el);
+            break;
+          }
+        }
+      }
+    });
+    return btns;
+  }
+
+  function computeScore(){
+    // Priority 1: look for element with id or class containing 'score' and a "/40" pattern
+    var score = null;
+    var textEls = document.querySelectorAll('[id],[class]');
+    for(var i=0;i<textEls.length;i++){
+      var el = textEls[i];
+      var id = el.id || '';
+      var cls = el.className || '';
+      if(/score|result|points|балл/i.test(id+ ' ' + cls)){
+        var t = (el.innerText||'').trim();
+        var m = t.match(/(\d{1,2})\s*\/\s*40/);
+        if(!m) m = t.match(/(\d{1,2})\s*из\s*40/);
+        if(m){
+          score = parseInt(m[1],10);
+          break;
+        }
+      }
+    }
+    if(score!==null && !isNaN(score)) return Math.max(0, Math.min(40, score));
+
+    // Priority 2: look for inputs labelled with data-correct="true" attribute
+    var correctInputs = document.querySelectorAll('input[data-correct="true"],input[data-correct=true]');
+    if(correctInputs.length>0){
+      var cnt = 0;
+      correctInputs.forEach(function(inp){
+        if(inp.checked) cnt++;
+      });
+      // If number of correct items <=40, use directly; else scale to 40
+      var scale = correctInputs.length;
+      if(scale<=40) return Math.round(cnt * (40/scale));
+      return Math.round(cnt * 40 / scale);
+    }
+
+    // Priority 3: look for correct answers stored in data-answer on group elements (e.g., data-answer="B")
+    var groups = findQuestionGroups();
+    var correctCount = 0;
+    var possible = 0;
+    groups.forEach(function(g){
+      possible++;
+      // find input in this group with data-correct or data-answer matching selected
+      var foundCorrectInGroup = false;
+      g.inputs.forEach(function(inp){
+        if(inp.dataset.correct==='true' || inp.getAttribute('data-correct')==='true') {
+          if(inp.checked) foundCorrectInGroup=true;
+        }
+        // data-answer and value compare
+        if(g.el && g.el.dataset && g.el.dataset.answer){
+          var ans = g.el.dataset.answer;
+          if(inp.checked && (inp.value==ans || inp.dataset.value==ans || inp.getAttribute('data-value')==ans)){
+            foundCorrectInGroup=true;
+          }
+        }
+      });
+      if(foundCorrectInGroup) correctCount++;
+    });
+    if(possible>0){
+      return Math.round((correctCount/possible)*40);
+    }
+
+    // Fallback: approximate by number of answered groups / total groups * 40
+    var total = groups.length || 1;
+    var answered = 0;
+    groups.forEach(function(g){
+      if(g.inputs.some(function(inp){ return inp.checked; })) answered++;
+    });
+    return Math.round((answered/total)*40);
+  }
+
+  function showFinalResult(score){
+    var wrap = document.getElementById('final-result-wrap');
+    var arrow = document.getElementById('final-arrow');
+    var scoreText = document.getElementById('final-score-text');
+    var bar = document.getElementById('final-result-bar');
+    if(!wrap || !arrow || !scoreText || !bar) return;
+    // compute percentage across 0..40
+    var pct = Math.max(0, Math.min(100, Math.round((score/40)*100)));
+    wrap.style.display = 'flex';
+    wrap.setAttribute('aria-hidden','false');
+    // position arrow: place relative to bar width; compute left in px after layout
+    // set arrow left in percent relative to bar inner area
+    // we'll set using calc within JS based on bounding rect
+    window.requestAnimationFrame(function(){
+      var rect = bar.getBoundingClientRect();
+      var left = rect.left + (pct/100)*(rect.width) - 8; // center arrow (8px)
+      arrow.style.left = (left) + 'px';
+      // update score text
+      scoreText.innerText = score + ' / 40';
+    });
+  }
+
+  // Attach to finish buttons
+  function attachFinishHandlers(){
+    var btns = findFinishButtons();
+    if(btns.length===0){
+      // also try to attach to forms' submit events
+      document.querySelectorAll('form').forEach(function(f){
+        f.addEventListener('submit', function(e){
+          try{ setTimeout(function(){ var s = computeScore(); showFinalResult(s); }, 150); }catch(e){}
+        });
+      });
+    }
+    btns.forEach(function(b){
+      b.addEventListener('click', function(){
+        try{
+          setTimeout(function(){
+            var s = computeScore();
+            showFinalResult(s);
+          }, 150);
+        }catch(e){}
+      });
+    });
+  }
+
+  // Initialize
+  function init(){
+    try{
+      attachInputListeners();
+      attachFinishHandlers();
+      // in case dynamic content is added later, observe DOM to reattach
+      var obs = new MutationObserver(function(m){
+        attachInputListeners();
+      });
+      obs.observe(document.body, {childList:true, subtree:true});
+    }catch(e){}
+  }
+
+  if(document.readyState==='loading'){
+    document.addEventListener('DOMContentLoaded', init);
+  } else init();
+
+})();
+</script>
+<!-- End of injection -->
+</body>
+</html>
